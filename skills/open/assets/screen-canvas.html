@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Screen Canvas</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    /* The whites, greys and blacks of the Claude app, so the canvas sits in it like a native pane. */
+    --ink: #141413; --muted: #73726c; --line: rgb(31 30 29 / 0.15); --edge: rgb(31 30 29 / 0.3); --accent: #2a78d6;
+    --canvas: #f5f4ed; --dot: #d1cfc5; --surface: #fff; --hover: rgb(115 114 108 / 0.1); --danger: #b91c1c;
+    --shade: rgb(20 20 19 / 0.08); --scrim: rgb(20 20 19 / 0.3);
+    --inv: 1;
+  }
+  /* Dark follows the system setting. Only the canvas changes: the frames are the app's own pages. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #faf9f5; --muted: #b0aea5; --line: rgb(222 220 209 / 0.15); --edge: rgb(222 220 209 / 0.3); --accent: #6a9bcc;
+      --canvas: #1f1e1d; --dot: #3d3d3a; --surface: #30302e; --hover: rgb(222 220 209 / 0.1); --danger: #fca5a5;
+      --shade: rgb(0 0 0 / 0.4); --scrim: rgb(0 0 0 / 0.5);
+    }
+  }
+  html, body { height: 100%; margin: 0; overflow: hidden; font: 13px/1.4 system-ui, sans-serif; color: var(--ink); }
+  button, input, select { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  #viewport { position: fixed; inset: 0; background: var(--canvas) radial-gradient(var(--dot) 1px, transparent 1px) 0 0 / 20px 20px; cursor: grab; touch-action: none; user-select: none; }
+  #viewport.panning { cursor: grabbing; }
+  #stage { position: absolute; transform-origin: 0 0; }
+
+  figure { position: absolute; margin: 0; }
+  /* Labels and outlines are divided by the zoom, so they stay the same size on screen. */
+  figcaption { position: absolute; bottom: 100%; left: 0; right: 0; display: flex; gap: 1em; padding-bottom: calc(6px * var(--inv)); font-size: calc(12px * var(--inv)); color: var(--muted); white-space: nowrap; cursor: move; }
+  /* Zoomed far out, the label is wider than its frame: the size is dropped, then the name is cut. */
+  .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .name[contenteditable] { color: var(--ink); cursor: text; user-select: text; text-overflow: clip; outline: calc(1px * var(--inv)) solid var(--accent); }
+  .size { margin-left: auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .compact .size { display: none; }
+  figcaption button { flex-shrink: 0; padding: 0; border: 0; background: none; font-size: inherit; line-height: inherit; cursor: pointer; opacity: 0; }
+  figure:hover figcaption button, figcaption button:focus-visible { opacity: 1; }
+  .size + button { margin-left: -0.4em; }
+  iframe { display: block; border: 0; background: #fff; border-radius: calc(4px * var(--inv)); box-shadow: 0 0 0 calc(1px * var(--inv)) var(--line), 0 calc(8px * var(--inv)) calc(24px * var(--inv)) var(--shade); }
+  figure:hover iframe { box-shadow: 0 0 0 calc(1px * var(--inv)) var(--accent); }
+  figure:hover figcaption { color: var(--accent); }
+  /* Shown while a dragged frame lines up with another one's edge. */
+  .guide { position: absolute; z-index: 1; display: none; background: #d97757; pointer-events: none; }
+  .guide.v { width: calc(1px * var(--inv)); }
+  .guide.h { height: calc(1px * var(--inv)); }
+
+  .bar { position: fixed; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--line), 0 4px 12px var(--shade); }
+  .bar button, .bar select { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+  .bar button:hover, .bar select:hover { background: var(--hover); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .bar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  /* A button's data-tip shows as a tooltip: under the top bar's buttons, above the others. */
+  [data-tip] { position: relative; }
+  [data-tip]::after { content: attr(data-tip); position: absolute; z-index: 2; top: calc(100% + 8px); left: 50%; translate: -50% 0; padding: 4px 8px; border-radius: 6px; background: var(--ink); color: var(--canvas); font-size: 12px; font-weight: 400; line-height: 1.4; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 0.1s; }
+  [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; transition-delay: 0.3s; }
+  #zoom [data-tip]::after { top: auto; bottom: calc(100% + 8px); }
+  .bar [data-tip]:last-child::after { left: auto; right: 0; translate: none; }
+  figcaption [data-tip]::after { top: auto; bottom: calc(100% + 4px * var(--inv)); padding: calc(4px * var(--inv)) calc(8px * var(--inv)); border-radius: calc(6px * var(--inv)); font-size: calc(12px * var(--inv)); }
+  #title { top: 12px; left: 12px; font-weight: 600; }
+  /* The flow picker is as wide as the chosen name, with its own chevron right after it. */
+  #title label { position: relative; display: flex; align-items: center; }
+  #title select { appearance: none; field-sizing: content; padding-right: 28px; font-weight: 600; }
+  #title label svg { position: absolute; right: 8px; pointer-events: none; }
+  #title input { width: 22ch; height: 32px; padding: 0 8px; border: 0; border-radius: 6px; outline: none; background: var(--hover); font-weight: 600; }
+  #title.renaming > :not(input) { display: none; }
+  #actions { top: 12px; right: 12px; }
+  #zoom { bottom: 12px; right: 12px; }
+  #settings-menu { inset: 60px 12px auto auto; margin: 0; padding: 12px 14px; border: 0; border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 8px 24px var(--scrim); }
+  #settings-menu label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  #settings-menu input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
+  #percent { min-width: 52px; font-variant-numeric: tabular-nums; }
+  #hint { position: fixed; bottom: 20px; left: 16px; right: 200px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  dialog { width: min(400px, calc(100vw - 48px)); padding: 24px; border: 0; border-radius: 16px; outline: none; background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 24px 64px var(--scrim); }
+  dialog::backdrop { background: var(--scrim); }
+  dialog h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  .lede { margin: 4px 0 20px; color: var(--muted); }
+  dialog label[for], dialog legend { display: block; margin-bottom: 6px; padding: 0; font-size: 12px; font-weight: 500; color: var(--muted); }
+  dialog textarea { display: block; box-sizing: border-box; width: 100%; min-height: 64px; margin: 0 0 20px; padding: 10px 12px; border: 0; border-radius: 10px; outline: none; background: var(--surface); box-shadow: inset 0 0 0 1px var(--edge); font: inherit; color: var(--ink); resize: none; field-sizing: content; }
+  dialog textarea::placeholder { color: var(--muted); opacity: 0.7; }
+  dialog textarea:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--ink); }
+  dialog fieldset { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; padding: 0; border: 0; }
+  /* Each size is a checkbox drawn as a chip: filled when chosen. */
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+  .chip:hover { background: var(--hover); }
+  .chip input { position: absolute; opacity: 0; pointer-events: none; }
+  .chip:has(:checked) { background: var(--ink); color: var(--surface); box-shadow: none; }
+  .chip:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chip span { opacity: 0.6; font-variant-numeric: tabular-nums; }
+  .chip svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  #add-error { margin: 0 0 12px; color: var(--danger); }
+  #add-error:empty { display: none; }
+  dialog menu { display: flex; justify-content: end; gap: 8px; margin: 0; padding: 0; }
+  dialog menu button { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: none; box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+  dialog menu button:hover { background: var(--hover); }
+  dialog menu button[type="submit"] { background: var(--ink); color: var(--surface); box-shadow: none; font-weight: 500; }
+  dialog menu button[type="submit"]:hover { opacity: 0.9; }
+  dialog menu kbd { font: inherit; opacity: 0.6; }
+  #empty { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; margin: 0; color: var(--muted); pointer-events: none; }
+  /* Claude's orange with white text, as Claude's own buttons are. */
+  #empty button { height: 40px; padding: 0 18px; border: 0; border-radius: 10px; background: #d97757; color: #fff; font-weight: 600; cursor: pointer; pointer-events: auto; }
+  #empty button:hover { background: #c96a4b; }
+</style>
+
+<div id="viewport"><div id="stage"></div></div>
+<div class="bar" id="title"></div>
+<div class="bar" id="actions">
+  <button id="add" type="button" aria-label="Add screen" data-tip="Add screen"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M8 5.5v5M5.5 8h5"/></svg></button>
+  <button id="hidden" type="button" hidden title="Show the screens you removed again"></button>
+  <button id="reload" type="button" aria-label="Reload frames" data-tip="Reload frames"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/></svg></button>
+  <button id="reset" type="button" aria-label="Reset canvas" data-tip="Reset: undo everything changed on this canvas"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H6M3 6l3-3M3 6l3 3"/></svg></button>
+  <button id="settings" type="button" aria-label="Settings" data-tip="Settings" popovertarget="settings-menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6.5M12 5h2M2 11h2M7.5 11H14"/><circle cx="10.25" cy="5" r="1.75"/><circle cx="5.75" cy="11" r="1.75"/></svg></button>
+</div>
+<div id="settings-menu" popover>
+  <label><input type="checkbox" id="show-button"> Show the canvas button above the chat</label>
+</div>
+<div class="bar" id="zoom">
+  <button id="fit" type="button" aria-label="Fit all frames" data-tip="Fit all frames"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button>
+  <button id="out" type="button" aria-label="Zoom out" data-tip="Zoom out"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
+  <button id="percent" type="button" aria-description="Zoom to 100%" data-tip="Zoom to 100%"></button>
+  <button id="in" type="button" aria-label="Zoom in" data-tip="Zoom in"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg></button>
+</div>
+<p id="hint" role="status"></p>
+
+<dialog id="add-dialog" aria-labelledby="add-heading">
+  <form method="dialog">
+    <h2 id="add-heading">Add screen</h2>
+    <p class="lede">Describe it. Claude finds it in the code and adds it to this canvas.</p>
+    <label for="add-what">Screen</label>
+    <textarea id="add-what" name="what" rows="2" maxlength="300" required placeholder="The step settings panel"></textarea>
+    <fieldset>
+      <legend>Sizes</legend>
+      <label class="chip"><input type="checkbox" name="size" value="desktop" checked><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 13.5h4M8 11v2.5"/></svg>Desktop <span>1440</span></label>
+      <label class="chip"><input type="checkbox" name="size" value="tablet"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2" width="9" height="12" rx="1.5"/></svg>Tablet <span>768</span></label>
+      <label class="chip"><input type="checkbox" name="size" value="phone"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="1.5" width="6" height="13" rx="1.5"/></svg>Phone <span>390</span></label>
+    </fieldset>
+    <p id="add-error" role="alert"></p>
+    <menu>
+      <button type="button" id="add-cancel">Cancel</button>
+      <button type="submit">Send to Claude <kbd aria-hidden="true">↵</kbd></button>
+    </menu>
+  </form>
+</dialog>
+
+<script type="module">
+  // Screens come from a JSON file next to this page (?config=other.json to
+  // pick another): { flows: [{ title, frames: [{ title, src, click?, width?, height?, x?, y? }] }] }.
+  // `click` is a selector, or a list of them pressed in order, to reach a state once the page has loaded.
+  // What the user changes on the canvas (positions, names, added and removed
+  // screens) is kept in this browser and laid over the file, so the file can
+  // change underneath without losing it.
+  const params = new URLSearchParams(location.search)
+  const configUrl = params.get('config') || 'screen-canvas.json'
+  const GAP = 160
+  const ROW_GAP = 200
+  const GRID = 20
+
+  // The config and every frame must come from this server: a frame from
+  // elsewhere (or a javascript: address) must never run inside this origin.
+  const sameOrigin = (url) => new URL(url, location.href).origin === location.origin
+  const notice = (message) => {
+    document.getElementById('empty')?.remove()
+    if (!message) return
+    const empty = document.createElement('p')
+    empty.id = 'empty'
+    empty.textContent = message
+    document.body.append(empty)
+  }
+  const fail = (message) => { notice(message); throw new Error(`Screen Canvas: ${message}`) }
+
+  const viewport = document.getElementById('viewport')
+  const stage = document.getElementById('stage')
+  const percent = document.getElementById('percent')
+  const view = { x: 0, y: 0, k: 1 }
+
+  const render = () => {
+    stage.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`
+    document.documentElement.style.setProperty('--inv', 1 / view.k)
+    percent.textContent = `${Math.round(view.k * 100)}%`
+    stage.classList.toggle('compact', view.k < 0.2)
+    // The dot grid moves and scales with the canvas, doubling its spacing
+    // when zoomed out so the dots never crowd.
+    let step = 20 * view.k
+    while (step < 14) step *= 2
+    viewport.style.backgroundSize = `${step}px ${step}px`
+    viewport.style.backgroundPosition = `${view.x}px ${view.y}px`
+  }
+  const zoomTo = (k, cx = innerWidth / 2, cy = innerHeight / 2) => {
+    k = Math.min(2, Math.max(0.05, k))
+    view.x = cx - (cx - view.x) * (k / view.k)
+    view.y = cy - (cy - view.y) * (k / view.k)
+    view.k = k
+    render()
+  }
+  let lastPan = 0
+  const panBy = (dx, dy) => {
+    view.x -= dx
+    view.y -= dy
+    lastPan = performance.now()
+    render()
+  }
+  // Whether a scroll would move something in a frame's page: an element under
+  // the pointer, or the page itself, with room left in the scroll's direction.
+  const canScroll = ({ target, deltaX, deltaY }) => {
+    const [size, client, at, overflow, delta] = Math.abs(deltaY) >= Math.abs(deltaX)
+      ? ['scrollHeight', 'clientHeight', 'scrollTop', 'overflowY', deltaY]
+      : ['scrollWidth', 'clientWidth', 'scrollLeft', 'overflowX', deltaX]
+    const root = target.ownerDocument.scrollingElement
+    for (let el = target; el?.nodeType === 1; el = el.parentElement) {
+      const scrolls = el === root || /auto|scroll/.test(getComputedStyle(el)[overflow])
+      if (scrolls && el[size] > el[client] && (delta < 0 ? el[at] > 0 : el[at] + el[client] < el[size] - 1)) return true
+    }
+    return false
+  }
+  // Moves are heard on the window, so a fast move off a small label is not
+  // lost, and the pointer is captured only once it moves, so clicks and
+  // double-clicks still reach what is under it. Capturing keeps the moves
+  // coming while the pointer is over a frame.
+  const drag = (element, onMove, onEnd) => (event) => {
+    let last = event
+    const move = (e) => {
+      if (!element.hasPointerCapture(e.pointerId)) element.setPointerCapture(e.pointerId)
+      onMove({ dx: e.clientX - last.clientX, dy: e.clientY - last.clientY })
+      last = e
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', () => {
+      window.removeEventListener('pointermove', move)
+      onEnd?.()
+    }, { once: true })
+  }
+
+  if (!sameOrigin(configUrl)) fail('The config file must be on this server.')
+  let config
+  try {
+    config = await (await fetch(configUrl, { cache: 'no-store' })).json()
+  } catch {
+    fail(`${configUrl} is missing or not valid JSON.`)
+  }
+  const flows = config.flows || [config]
+  const flow = flows.find((f) => f.title === params.get('flow')) || flows[0]
+  if (!flow) fail(`${configUrl} has no flows.`)
+
+  document.title = flow.title || 'Screen Canvas'
+  const titleBar = document.getElementById('title')
+  // The board picker: every board, then "New board…" (handled where renaming is, below).
+  const NEW = '\u0000new'
+  const select = document.createElement('select')
+  select.setAttribute('aria-label', 'Board')
+  flows.forEach((f) => select.add(new Option(f.title, f.title, false, f === flow)))
+  select.append(document.createElement('hr'))
+  select.add(new Option('New board…', NEW))
+  const picker = document.createElement('label')
+  picker.append(select)
+  picker.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5l4 4 4-4"/></svg>')
+  titleBar.append(picker)
+
+  const storeFor = (title) => `screen-canvas:${configUrl}:${title}`
+  const STORE = storeFor(flow.title)
+  const local = { pos: {}, names: {}, hidden: [], added: [], ...JSON.parse(localStorage.getItem(STORE) || '{}') }
+  const save = () => localStorage.setItem(STORE, JSON.stringify(local))
+  // The size is part of what a frame is: the same page can be on the canvas at desktop and phone size.
+  const idOf = ({ src, click = '', width = 1440, height = 918 }) => `${src}|${click}|${width}x${height}`
+
+  const figures = []
+  // Guide lines, as many as there are edges lined up: { x, y, h } is an upright one, { x, y, w } a level one.
+  const guides = []
+  const showGuides = (lines) => {
+    lines.forEach(({ x, y, w, h }, index) => {
+      const guide = guides[index] ??= stage.appendChild(document.createElement('div'))
+      guide.className = `guide ${w == null ? 'v' : 'h'}`
+      Object.assign(guide.style, { display: 'block', left: `${x}px`, top: `${y}px`, width: w == null ? '' : `${w}px`, height: h == null ? '' : `${h}px` })
+    })
+    guides.slice(lines.length).forEach((guide) => { guide.style.display = 'none' })
+  }
+  // Removing a screen only hides it in this browser, so say how many are hidden and offer them back.
+  const hiddenButton = document.getElementById('hidden')
+  const updateEmpty = () => {
+    hiddenButton.hidden = !local.hidden.length
+    hiddenButton.textContent = `${local.hidden.length} hidden · Restore`
+    notice(figures.length ? '' : 'No screens on this board yet.')
+    if (figures.length) return
+    const add = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Add screens' })
+    add.addEventListener('click', () => document.getElementById('add').click())
+    document.getElementById('empty').append(add)
+  }
+  hiddenButton.addEventListener('click', () => {
+    local.hidden = []
+    save()
+    location.reload()
+  })
+
+  const mount = (frame) => {
+    const { src, click, width = 1440, height = 918 } = frame
+    const id = idOf(frame)
+    const figure = document.createElement('figure')
+    const caption = document.createElement('figcaption')
+    const name = Object.assign(document.createElement('span'), { className: 'name' })
+    const size = Object.assign(document.createElement('span'), { className: 'size', textContent: `${width} × ${height}` })
+    const refresh = Object.assign(document.createElement('button'), { type: 'button', textContent: '↻' })
+    const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: '✕' })
+    const iframe = document.createElement('iframe')
+    const pos = local.pos[id] || (frame.x != null ? { x: frame.x, y: frame.y ?? 0 } : null) || { x: figures.length ? Math.max(...figures.map((f) => f.pos.x + f.width)) + GAP : 0, y: 0 }
+    const record = { iframe, pos, width, height }
+    const place = () => { figure.style.left = `${pos.x}px`; figure.style.top = `${pos.y}px` }
+    const label = (text) => {
+      name.textContent = text
+      iframe.title = text
+      refresh.setAttribute('aria-label', `Reload ${text}`)
+      refresh.dataset.tip = 'Reload this frame'
+      remove.setAttribute('aria-label', `Remove ${text}`)
+      remove.dataset.tip = 'Remove this frame'
+    }
+    place()
+    label(local.names[id] || frame.title || src)
+    iframe.width = width
+    iframe.height = height
+    iframe.src = src
+    iframe.addEventListener('load', () => {
+      // Frames are live, so a scroll over one goes to the page inside it. Hand
+      // it to the canvas instead when it is a pinch or ⌘-scroll (zoom), when
+      // the canvas is already being scrolled (so a pan does not stop as the
+      // pointer crosses a frame), or when nothing under the pointer can scroll.
+      iframe.contentWindow.addEventListener('wheel', (event) => {
+        const zoom = event.ctrlKey || event.metaKey
+        if (!zoom && performance.now() - lastPan > 200 && canScroll(event)) return
+        event.preventDefault()
+        if (!zoom) return panBy(event.deltaX, event.deltaY)
+        const box = iframe.getBoundingClientRect()
+        zoomTo(view.k * Math.exp(-event.deltaY * 0.01), box.left + event.clientX * view.k, box.top + event.clientY * view.k)
+      }, { passive: false })
+      const steps = [].concat(click ?? [])
+      if (!steps.length) return
+      // `click` is one selector or a list, pressed in order to reach a state
+      // (open the menu, then choose an item). The page's own scripts start
+      // after load, so wait until it has stopped fetching files for a moment,
+      // then for each element to appear. A reload of the frame ends the run.
+      const page = iframe.contentDocument
+      const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const loaded = () => iframe.contentWindow.performance.getEntriesByType('resource').length
+      ;(async () => {
+        for (let seen = -1, quiet = 0, tries = 0; quiet < 4 && tries < 100; tries++) {
+          quiet = loaded() === seen ? quiet + 1 : 0
+          seen = loaded()
+          await pause(150)
+        }
+        for (const selector of steps) {
+          let target
+          for (let tries = 0; !target && tries < 60 && iframe.contentDocument === page; tries++) {
+            target = page.querySelector(selector)
+            if (!target) await pause(150)
+          }
+          if (!target || iframe.contentDocument !== page) return
+          target.click()
+          await pause(300)
+        }
+      })()
+    })
+
+    caption.addEventListener('pointerdown', (event) => {
+      event.stopPropagation()
+      if (event.target === refresh || event.target === remove || name.isContentEditable) return
+      // A dragged frame snaps: to another frame's edge, or to sitting beside or
+      // under one at the usual gap, when it comes close; otherwise to the dot grid.
+      const raw = { ...pos }
+      const snap = (value, candidates) => candidates.find(({ at }) => Math.abs(at - value) < 12 / view.k) ?? { at: Math.round(value / GRID) * GRID }
+      drag(caption, (e) => {
+        raw.x += e.dx / view.k
+        raw.y += e.dy / view.k
+        const others = figures.filter((other) => other !== record)
+        const x = snap(raw.x, others.flatMap((f) => [
+          { at: f.pos.x },
+          { at: f.pos.x + f.width - width },
+          { at: f.pos.x + f.width + GAP },
+          { at: f.pos.x - width - GAP },
+        ]))
+        const y = snap(raw.y, others.flatMap((f) => [
+          { at: f.pos.y },
+          { at: f.pos.y + f.height - height },
+          { at: f.pos.y + f.height + ROW_GAP },
+          { at: f.pos.y - height - ROW_GAP },
+        ]))
+        pos.x = x.at
+        pos.y = y.at
+        place()
+        // A guide for every edge of this frame that now lines up with an edge
+        // of another, running along that edge across both frames.
+        const span = (from, size, otherFrom, otherSize) => [Math.min(from, otherFrom), Math.max(from + size, otherFrom + otherSize)]
+        const level = (a, b) => Math.abs(a - b) < 0.5
+        const lines = []
+        for (const f of others) {
+          for (const edge of [pos.x, pos.x + width]) {
+            if (![f.pos.x, f.pos.x + f.width].some((theirs) => level(edge, theirs))) continue
+            const [top, bottom] = span(pos.y, height, f.pos.y, f.height)
+            lines.push({ x: edge, y: top, h: bottom - top })
+          }
+          for (const edge of [pos.y, pos.y + height]) {
+            if (![f.pos.y, f.pos.y + f.height].some((theirs) => level(edge, theirs))) continue
+            const [left, right] = span(pos.x, width, f.pos.x, f.width)
+            lines.push({ x: left, y: edge, w: right - left })
+          }
+        }
+        showGuides(lines)
+      }, () => {
+        showGuides([])
+        local.pos[id] = pos
+        save()
+      })(event)
+    })
+
+    name.addEventListener('dblclick', () => {
+      name.contentEditable = 'plaintext-only'
+      name.focus()
+      getSelection().selectAllChildren(name)
+    })
+    name.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') name.textContent = iframe.title
+      if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); name.blur() }
+    })
+    name.addEventListener('blur', () => {
+      name.removeAttribute('contenteditable')
+      label(name.textContent.trim() || iframe.title)
+      local.names[id] = iframe.title
+      save()
+    })
+
+    // Loading again runs the frame's `click` again, so it returns to the state it was set up in.
+    refresh.addEventListener('click', () => iframe.contentWindow.location.reload())
+
+    remove.addEventListener('click', () => {
+      const added = local.added.findIndex((f) => idOf(f) === id)
+      if (added >= 0) local.added.splice(added, 1)
+      else local.hidden.push(id)
+      delete local.pos[id]
+      delete local.names[id]
+      save()
+      figure.remove()
+      figures.splice(figures.indexOf(record), 1)
+      updateEmpty()
+    })
+
+    caption.append(name, size, refresh, remove)
+    figure.append(caption, iframe)
+    stage.append(figure)
+    figures.push(record)
+    return record
+  }
+
+  const foreign = [...flow.frames, ...local.added].find(({ src }) => !sameOrigin(src))
+  if (foreign) fail(`Screen "${foreign.title || foreign.src}" is not on this server.`)
+  ;[...flow.frames, ...local.added].filter((frame) => !local.hidden.includes(idOf(frame))).forEach(mount)
+  updateEmpty()
+
+  const fit = () => {
+    if (!figures.length) { Object.assign(view, { x: 0, y: 0, k: 1 }); return render() }
+    const left = Math.min(...figures.map((f) => f.pos.x))
+    const top = Math.min(...figures.map((f) => f.pos.y))
+    const width = Math.max(...figures.map((f) => f.pos.x + f.width)) - left
+    const height = Math.max(...figures.map((f) => f.pos.y + f.height)) - top
+    view.k = Math.min((innerWidth - 96) / width, (innerHeight - 200) / height, 1)
+    view.x = (innerWidth - width * view.k) / 2 - left * view.k
+    view.y = (innerHeight - height * view.k) / 2 - top * view.k
+    render()
+  }
+
+  viewport.addEventListener('pointerdown', drag(viewport, (e) => {
+    viewport.classList.add('panning')
+    view.x += e.dx; view.y += e.dy; render()
+  }, () => viewport.classList.remove('panning')))
+
+  // Trackpad pinch arrives as a wheel event with ctrlKey set.
+  viewport.addEventListener('wheel', (event) => {
+    event.preventDefault()
+    if (event.ctrlKey || event.metaKey) return zoomTo(view.k * Math.exp(-event.deltaY * 0.01), event.clientX, event.clientY)
+    panBy(event.deltaX, event.deltaY)
+  }, { passive: false })
+
+  // A page cannot reach Claude's message box, so the screen-canvas plugin
+  // listens on this machine and starts the message there.
+  const hint = document.getElementById('hint')
+  const usual = hint.textContent
+  let hintTimer
+  const say = (text) => {
+    hint.textContent = text
+    clearTimeout(hintTimer)
+    hintTimer = setTimeout(() => { hint.textContent = usual }, 8000)
+  }
+  const dialog = document.getElementById('add-dialog')
+  const form = dialog.querySelector('form')
+  const error = document.getElementById('add-error')
+  // The plugin's listener for this canvas: its port is written next to the screen list, new each session.
+  const post = async (what, body) => {
+    const { port } = await (await fetch(new URL('screen-canvas.bridge.json', new URL(configUrl, location.href)), { cache: 'no-store' })).json()
+    await fetch(`http://127.0.0.1:${port}/${what}`, { method: 'POST', mode: 'no-cors', body: JSON.stringify(body) })
+  }
+
+  // Naming a board: the picker becomes a text box, to rename this board (the
+  // pencil) or to make a new one ("New board…" in the picker). Enter sends the
+  // name to the plugin, which writes it into the screen list. On a rename,
+  // what this browser keeps for the board (positions, names, hidden screens)
+  // moves to the new name.
+  const renameButton = Object.assign(document.createElement('button'), { type: 'button' })
+  renameButton.setAttribute('aria-label', 'Rename board')
+  renameButton.dataset.tip = 'Rename board'
+  renameButton.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.5l2 2M3 13l.5-2.5 7.5-7.5 2 2-7.5 7.5z"/></svg>'
+  const nameInput = Object.assign(document.createElement('input'), { maxLength: 80 })
+  titleBar.append(renameButton)
+  let naming = 'rename'
+  const startNaming = (what) => {
+    naming = what
+    nameInput.value = what === 'rename' ? flow.title : ''
+    nameInput.placeholder = what === 'rename' ? '' : 'Name the new board'
+    nameInput.setAttribute('aria-label', what === 'rename' ? 'Board name' : 'New board name')
+    titleBar.append(nameInput)
+    titleBar.classList.add('renaming')
+    nameInput.select()
+  }
+  // Taking the box away blurs it, which calls this again: the second call has nothing left to do.
+  const stopNaming = () => {
+    if (!titleBar.classList.contains('renaming')) return
+    titleBar.classList.remove('renaming')
+    nameInput.remove()
+  }
+  renameButton.addEventListener('click', () => startNaming('rename'))
+  select.addEventListener('change', () => {
+    if (select.value !== NEW) { params.set('flow', select.value); location.search = params; return }
+    select.value = flow.title
+    startNaming('new')
+  })
+  nameInput.addEventListener('blur', stopNaming)
+  nameInput.addEventListener('keydown', async (event) => {
+    if (event.key === 'Escape') return stopNaming()
+    if (event.key !== 'Enter') return
+    const to = nameInput.value.trim().replace(/\s+/g, ' ')
+    const what = naming
+    stopNaming()
+    if (!to || (what === 'rename' && to === flow.title)) return
+    if (flows.some((f) => f.title === to)) return say(`There is already a board called “${to}”.`)
+    try {
+      await post(what, what === 'rename' ? { flow: flow.title, to } : { to })
+      // The file changes a moment later: wait for the name to show up in it.
+      for (let tries = 0; tries < 20; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        const now = await (await fetch(configUrl, { cache: 'no-store' })).json()
+        if (!(now.flows || [now]).some((f) => f.title === to)) continue
+        if (what === 'rename') {
+          const kept = localStorage.getItem(STORE)
+          if (kept) localStorage.setItem(storeFor(to), kept)
+          localStorage.removeItem(STORE)
+        }
+        params.set('flow', to)
+        location.search = params
+        return
+      }
+      say(what === 'rename' ? 'The board was not renamed. Ask Claude to rename it.' : 'The board was not made. Ask Claude to make it.')
+    } catch {
+      say(what === 'rename'
+        ? `Could not reach Claude. Ask it in words: “Rename the ${flow.title} board to ${to}”`
+        : `Could not reach Claude. Ask it in words: “Make a new Screen Canvas board called ${to}”`)
+    }
+  })
+
+  // The one setting: whether Claude shows its button for this canvas above
+  // the message box. Off until turned on; the plugin keeps it in the screen list.
+  const showButton = document.getElementById('show-button')
+  showButton.checked = config.openButton === true
+  showButton.addEventListener('change', async () => {
+    try {
+      await post('set', { openButton: showButton.checked })
+      say(showButton.checked ? 'The canvas button above the chat is on.' : 'The canvas button above the chat is off. Ask Claude to open the canvas when you need it.')
+    } catch {
+      showButton.checked = !showButton.checked
+      say('Could not reach Claude, so the setting did not change.')
+    }
+  })
+
+  document.getElementById('add').addEventListener('click', () => { form.reset(); error.textContent = ''; dialog.showModal() })
+  document.getElementById('add-cancel').addEventListener('click', () => dialog.close())
+  form.what.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); form.requestSubmit() }
+  })
+  form.addEventListener('submit', async (event) => {
+    const sizes = [...form.querySelectorAll('[name="size"]:checked')].map((box) => box.value)
+    if (!sizes.length) { event.preventDefault(); error.textContent = 'Pick at least one size.'; return }
+    const request = { flow: flow.title, what: form.what.value.trim(), sizes }
+    try {
+      await post('add', request)
+      say('Sent to Claude. If it is waiting in the message box, press Enter there.')
+    } catch {
+      say(`Could not reach Claude. Ask it in words: “Add this screen to Screen Canvas: ${request.what}”`)
+    }
+  })
+
+  document.getElementById('fit').addEventListener('click', fit)
+  document.getElementById('in').addEventListener('click', () => zoomTo(view.k * 1.25))
+  document.getElementById('out').addEventListener('click', () => zoomTo(view.k / 1.25))
+  percent.addEventListener('click', () => zoomTo(1))
+  document.getElementById('reload').addEventListener('click', () => {
+    figures.forEach(({ iframe }) => iframe.contentWindow.location.reload())
+  })
+  document.getElementById('reset').addEventListener('click', () => {
+    localStorage.removeItem(STORE)
+    location.reload()
+  })
+  fit()
+</script>
+</html>

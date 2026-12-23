@@ -1,0 +1,14 @@
+{
+  "name": "screen-canvas",
+  "owner": {
+    "name": "jelle-creates"
+  },
+  "description": "Screen Canvas: your app's real, running screens side by side on a canvas.",
+  "plugins": [
+    {
+      "name": "screen-canvas",
+      "source": "./",
+      "description": "Your app's real, running screens side by side on a pannable, zoomable canvas, served by your own dev server. View-only, nothing leaves your machine."
+    }
+  ]
+}

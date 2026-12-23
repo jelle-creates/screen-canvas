@@ -1,0 +1,28 @@
+{
+  "name": "screen-canvas",
+  "version": "0.1.0",
+  "description": "Your app's real, running screens side by side on a pannable, zoomable canvas, served by your own dev server. View-only, nothing leaves your machine.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "autoSend": {
+      "type": "boolean",
+      "title": "Send from the canvas without Enter",
+      "description": "When on, the canvas's Add screen dialog sends its message to Claude straight away. When off, the message lands in the message box and you press Enter. Off is safer: with it on, a script on a page of your own dev server could send Claude a message without you seeing it first.",
+      "default": false
+    }
+  },
+  "displayName": "Screen Canvas",
+  "author": {
+    "name": "jelle-creates"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/jelle-creates/screen-canvas",
+  "keywords": [
+    "canvas",
+    "screens",
+    "flow",
+    "design",
+    "preview",
+    "localhost"
+  ]
+}

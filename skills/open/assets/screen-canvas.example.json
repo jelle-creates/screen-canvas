@@ -1,0 +1,25 @@
+{
+  "url": "http://localhost:3000/screen-canvas.html",
+  "flows": [
+    {
+      "title": "Checkout",
+      "frames": [
+        {
+          "title": "01 Cart",
+          "src": "/cart"
+        },
+        {
+          "title": "02 Payment",
+          "src": "/checkout",
+          "click": "button[data-step=\"payment\"]"
+        },
+        {
+          "title": "03 Confirmation (phone)",
+          "src": "/checkout/done",
+          "width": 390,
+          "height": 844
+        }
+      ]
+    }
+  ]
+}
