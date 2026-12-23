@@ -1,7 +1,11 @@
+import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
+declare const setTimeout: (run: () => void, ms: number) => unknown
+
 const BAND = { plugin: 'screen-canvas', surface: 'desktop', component: 'AbovePrompt' } as const
-const PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false }
+// Only what the hook reads: the band's other props do not matter here.
+const PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false } as never
 const START = { cwd: '/', surface: 'desktop', isInteractive: true } as const
 const URL = 'http://localhost:3000/screen-canvas.html'
 // The button above the message box is off until the canvas's setting turns it on.
@@ -9,7 +13,7 @@ const CANVAS = JSON.stringify({ url: URL, flows: [], openButton: true })
 
 // A project whose canvas is in public/, and a listener that reports its port
 // and then one request from the canvas's dialog.
-function project(on: Parameters<Parameters<typeof test>[1]>[1], spawned: unknown[], written: unknown[]) {
+function project(on: On, spawned: unknown[], written: unknown[]) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/' }))
   on('fs.read', (_, e) => (e.path.endsWith('public/screen-canvas.json') ? { value: CANVAS } : { deny: 'missing' }))
@@ -27,7 +31,7 @@ function project(on: Parameters<Parameters<typeof test>[1]>[1], spawned: unknown
   })
 }
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 100))
+const settle = () => new Promise<void>(resolve => setTimeout(() => resolve(), 100))
 
 test('the canvas dialog lands in the message box, through a listener of this canvas only', async ($, on) => {
   const filled: string[] = []
@@ -70,7 +74,7 @@ test('a project with a canvas gets a button that opens it in the Browser pane', 
   on('mcp.call', (_, e) => {
     opened.push([e.server, e.tool, e.args])
 
-    return { value: { content: [] } }
+    return { value: { content: [] } } as never
   })
   await $.session.start(START)
 

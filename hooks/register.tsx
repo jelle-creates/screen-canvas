@@ -207,14 +207,16 @@ export const register: Register = (on, options) => {
       return next(e)
     }
 
-    const { Box, Button, Svg } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Button, Text } = elements
 
-    // An icon alone: two frames side by side. The label names the button
-    // where the icon is not drawn (the terminal) and for screen readers.
+    // An icon alone, two frames side by side, where the surface can draw one;
+    // a word where it cannot (the terminal). The label names the button for
+    // screen readers either way.
     return (
       <Box>
         <Button key="open" label="Open Screen Canvas" onPress={() => open($, url)}>
-          <Svg source={ICON} alt="Open Screen Canvas" width={16} height={16} />
+          {'Svg' in elements ? <elements.Svg source={ICON} alt="Open Screen Canvas" width={16} height={16} /> : <Text>Canvas</Text>}
         </Button>
       </Box>
     )
